@@ -16,9 +16,14 @@ from verl import DataProto
 from verl.utils.reward_score import _default_compute_score
 import torch
 
+DIVERSITY_BONUS_WEIGHT = 0.1
 
 class NaiveRewardManager:
-    """The reward manager.
+    """
+    The reward manager.
+    Reward = base_score + diversity_bonus
+    where diversity_bonus = DIVERSITY_BONUS_WEIGHT * (n_satisfied / n_total)
+    If no technique constraints are defined for a sample (n_total == 0), the bonus is 0 and behaviour is identical to the original manager.
     """
 
     def __init__(self, tokenizer, num_examine, compute_score=None) -> None:
@@ -29,7 +34,7 @@ class NaiveRewardManager:
     def __call__(self, data: DataProto):
         """We will expand this function gradually based on the available datasets"""
 
-        # If there is rm score, we directly return rm score. Otherwise, we compute via rm_score_fn
+
         if 'rm_scores' in data.batch.keys():
             return data.batch['rm_scores']
 
@@ -51,7 +56,7 @@ class NaiveRewardManager:
             valid_response_length = data_item.batch['attention_mask'][prompt_length:].sum()
             valid_response_ids = response_ids[:valid_response_length]
 
-            # decode
+
             sequences = torch.cat((valid_prompt_ids, valid_response_ids))
             sequences_str = self.tokenizer.decode(sequences)
 
@@ -61,13 +66,28 @@ class NaiveRewardManager:
 
             extra_info = data_item.non_tensor_batch.get('extra_info', None)
 
+
             score = self.compute_score(
                 data_source=data_source,
                 solution_str=sequences_str,
                 ground_truth=ground_truth,
                 extra_info=extra_info,
             )
-            reward_tensor[i, valid_response_length - 1] = score
+
+
+            n_satisfied, n_total = detect_techniques(
+                solution_str=sequences_str,
+                extra_info=extra_info,
+            )
+            if n_total > 0:
+                diversity_bonus = DIVERSITY_BONUS_WEIGHT * (n_satisfied / n_total)
+            else:
+                diversity_bonus = 0.0
+
+            total_score = score + diversity_bonus
+
+
+            reward_tensor[i, valid_response_length - 1] = total_score
 
             if data_source not in already_print_data_sources:
                 already_print_data_sources[data_source] = 0
